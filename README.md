@@ -47,7 +47,9 @@ intelligence loader.
 
 ## Usage
 
-The script will set the username to _admin_ and the password will be _password_.
+The script sets the username to `admin` and the default password to `password`.
+Set `MALIR_ADMIN_PASSWORD` in the environment to use a different password. Set
+`MALIR_ARKIME_PASSWORD_SECRET` to override the default Arkime secret.
 
 ### Start
 
