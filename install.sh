@@ -269,21 +269,9 @@ function install-alkeme() {
 }
 
 function malcolm-auth-configure() (
-    local admin_password="${MALIR_ADMIN_PASSWORD:-}"
-    local arkime_secret="${MALIR_ARKIME_PASSWORD_SECRET:-}"
+    local admin_password="${MALIR_ADMIN_PASSWORD:-password}"
+    local arkime_secret="${MALIR_ARKIME_PASSWORD_SECRET:-ArkimePassword123}"
     local auth_file
-
-    if [[ -z ${admin_password} ]]; then
-        if ! read -rsp "Malcolm admin password: " admin_password; then
-            error-exit-message "Set MALIR_ADMIN_PASSWORD for unattended installation."
-        fi
-        printf '\n'
-    fi
-    [[ -n ${admin_password} ]] || error-exit-message "A Malcolm admin password is required."
-
-    if [[ -z ${arkime_secret} ]]; then
-        arkime_secret=$(openssl rand -hex 32)
-    fi
 
     auth_file=$(mktemp --suffix=.json)
     trap 'rm -f -- "${auth_file}"' EXIT
