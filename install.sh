@@ -4,7 +4,7 @@ set -Eeuo pipefail
 
 CONFIG_DIR="${HOME}/.config/malir"
 PATH="${PATH}:/usr/libexec/docker/cli-plugins"
-MALCOLM_VERSION="v26.12.0"
+MALCOLM_VERSION="v26.12.1"
 ALKEME_VERSION="v0.5.0"
 ALKEME_SHA256="24fa01a8a2628a9a2ca52ac6bf354add65ed890c40d0c0e9f3581ffbea7dc7e6"
 MALCOLM_DIR="${HOME}/Malcolm"
@@ -92,8 +92,8 @@ function alkeme-ready() {
 
 function os-ready() {
     local package
-    for package in apache2-utils ca-certificates curl moreutils openssl python3-ruamel.yaml python3-dotenv python3-dialog dialog; do
-        dpkg-query -W -f='${db:Status-Status}\n' "${package}" 2>/dev/null | grep -Fqx "installed"
+    for package in apache2-utils ca-certificates curl jq moreutils openssl python3-ruamel.yaml python3-dotenv python3-dialog dialog; do
+        dpkg-query -W -f='${db:Status-Status}\n' "${package}" 2>/dev/null | grep -Fqx "installed" || return 1
     done
 }
 
@@ -108,8 +108,9 @@ function maxmind-ready() {
 
 function configure-ready() {
     local settings_file
+    grep -Eq '^admin:.+' "${MALCOLM_DIR}/nginx/htpasswd" || return 1
     settings_file=$(mktemp --suffix=.json)
-    if ! (cd "${MALCOLM_DIR}" && ./scripts/configure --dry-run --non-interactive --export-malcolm-config-file "${settings_file}" >/dev/null); then
+    if ! (cd "${MALCOLM_DIR}" && ./scripts/configure --dry-run --non-interactive --settings-scope config --export-malcolm-config-file "${settings_file}" >/dev/null); then
         rm -f "${settings_file}"
         return 1
     fi
@@ -208,7 +209,7 @@ function update-os() {
         sleep 10
     done
     info-message "Running apt install to install needed packages."
-    sudo DEBIAN_FRONTEND=noninteractive apt-get -y install apache2-utils ca-certificates curl moreutils openssl python3-ruamel.yaml python3-dotenv python3-dialog dialog
+    sudo DEBIAN_FRONTEND=noninteractive apt-get -y install apache2-utils ca-certificates curl jq moreutils openssl python3-ruamel.yaml python3-dotenv python3-dialog dialog
     if command -v snap >/dev/null; then
         info-message "Update snap."
         sudo snap refresh
@@ -267,6 +268,38 @@ function install-alkeme() {
     touch "${CONFIG_DIR}/alkeme_done"
 }
 
+function malcolm-auth-configure() (
+    local admin_password="${MALIR_ADMIN_PASSWORD:-}"
+    local arkime_secret="${MALIR_ARKIME_PASSWORD_SECRET:-}"
+    local auth_file
+
+    if [[ -z ${admin_password} ]]; then
+        if ! read -rsp "Malcolm admin password: " admin_password; then
+            error-exit-message "Set MALIR_ADMIN_PASSWORD for unattended installation."
+        fi
+        printf '\n'
+    fi
+    [[ -n ${admin_password} ]] || error-exit-message "A Malcolm admin password is required."
+
+    if [[ -z ${arkime_secret} ]]; then
+        arkime_secret=$(openssl rand -hex 32)
+    fi
+
+    auth_file=$(mktemp --suffix=.json)
+    trap 'rm -f -- "${auth_file}"' EXIT
+    # Pass credentials via jq's environment so they are absent from its arguments.
+    MALIR_ADMIN_PASSWORD="${admin_password}" MALIR_ARKIME_PASSWORD_SECRET="${arkime_secret}" \
+        jq -n '{
+            configuration: {
+                authMode: "basic",
+                authAdminUsername: "admin",
+                authAdminPassword: $ENV.MALIR_ADMIN_PASSWORD,
+                authArkimePasswordSecret: $ENV.MALIR_ARKIME_PASSWORD_SECRET
+            }
+        }' >"${auth_file}"
+    ./scripts/configure --auth --non-interactive --import-malcolm-config-file "${auth_file}"
+)
+
 # Function to configure Malcolm
 function malcolm-configure() {
     info-message "Starting automatic configuration of Malcolm"
@@ -275,7 +308,7 @@ function malcolm-configure() {
     # From https://malcolm.fyi/docs/malcolm-config.html#CommandLineConfig
     # export the current configuration to a JSON file without modifying anything in ./config/
     SETTINGS_FILE="$(mktemp --suffix=.json)"
-    ./scripts/configure --dry-run --non-interactive --export-malcolm-config-file "${SETTINGS_FILE}"
+    ./scripts/configure --dry-run --non-interactive --settings-scope config --export-malcolm-config-file "${SETTINGS_FILE}"
 
     # use JQ To set whatever options in the exported JSON configuration file you wish to change
     JQ_FILE="$(mktemp --suffix=.jq)"
@@ -291,28 +324,14 @@ EOF
     jq -f "${JQ_FILE}" "${SETTINGS_FILE}" | sponge "${SETTINGS_FILE}"
 
     # import the modified configuration
-    ./scripts/configure --non-interactive --import-malcolm-config-file "${SETTINGS_FILE}"
+    ./scripts/configure --non-interactive --settings-scope config --import-malcolm-config-file "${SETTINGS_FILE}"
 
     # clean up
     rm -f "${SETTINGS_FILE}" "${JQ_FILE}"
     # End from https://malcolm.fyi/docs/malcolm-config.html#CommandLineConfig
 
     sudo python3 scripts/install.py --non-interactive
-    # shellcheck disable=SC2016
-    python3 scripts/auth_setup \
-        --auth \
-        --auth-noninteractive \
-        --auth-method basic \
-        --auth-admin-username admin \
-        --auth-admin-password-htpasswd '$2y$05$N37mG4dLlQAHccESse3mL.6NGqLOqo/Vf5DpKoEmEeAL5mk8i15Ja' \
-        --auth-admin-password-openssl '$1$RD8JxZlf$2aHwWP71GY3kKjMNfjIKu0' \
-        --auth-arkime-password ArkimePassword123 \
-        --auth-generate-webcerts \
-        --auth-generate-fwcerts \
-        --auth-generate-netbox-passwords \
-        --auth-generate-valkey-password \
-        --auth-generate-postgres-password \
-        --auth-generate-opensearch-internal-creds
+    malcolm-auth-configure
     configure-ready || error-exit-message "Malcolm configuration validation failed."
     info-message "Configuration of Malcolm done."
     touch "${CONFIG_DIR}/configure_done"

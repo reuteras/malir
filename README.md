@@ -47,7 +47,10 @@ intelligence loader.
 
 ## Usage
 
-The script will set the username to _admin_ and the password will be _password_.
+Log in as `admin` with the password you enter during installation. For unattended
+configuration, supply `MALIR_ADMIN_PASSWORD` in the environment. The installer generates
+an Arkime password secret by default. Set `MALIR_ARKIME_PASSWORD_SECRET` if Malcolm needs
+to share an existing secret with Hedgehog sensors.
 
 ### Start
 
@@ -77,7 +80,7 @@ The installer adds [Alkeme][alkeme], Arkime's terminal interface. After Malcolm
 has started, connect through Malcolm's local nginx proxy with the configured
 credentials:
 
-    alkeme https://localhost/arkime --auth basic --user admin:password
+    alkeme https://localhost/arkime --auth basic --user 'admin:<password>'
 
 ## Solutions
 
