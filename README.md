@@ -22,7 +22,10 @@ After the installation is finished you can optionally run the following command 
 
 Other scripts:
 
-- clean.sh - Clean unused apt packages and the apt package cache.
+- clean.sh - Free disk space: Docker build cache, apt package cache, unused
+  packages and old systemd journal logs. Shows the size of each and asks before
+  cleaning it (`-y` cleans everything without asking). Docker images are kept.
+  The installer offers to run it when the installation is done.
 - download-test-pcaps.sh - Downloads some sample pcaps from [Malware-Traffic-Analysis.net][maw].
 - generate-tor-exit-intel.sh - Generates a date-specific Zeek intelligence file
   containing Tor exit nodes.
