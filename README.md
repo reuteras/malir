@@ -85,7 +85,26 @@ credentials:
 
 ### Docker build failures
 
-The easiest solution is to just to rerun **install.sh** and chose _N_ when asked about building.
+Building Malcolm's containers often fails on the first try. The installer retries
+the build automatically, cleaning Docker caches between attempts:
+
+1. First attempt uses the existing build cache.
+2. Before the second attempt, dangling build cache and dangling images are removed.
+3. Before later attempts, all build cache and dangling images are removed.
+
+Images that were built successfully are kept, so a retry only rebuilds what is
+missing. The number of attempts defaults to 3 and can be changed with
+`MALIR_BUILD_ATTEMPTS`:
+
+    MALIR_BUILD_ATTEMPTS=5 ./install.sh
+
+The output of each attempt is saved in `~/.config/malir/build-logs/`. If every
+attempt fails, rerun **install.sh** to continue.
+
+Malcolm's `scripts/build.sh` does not check the exit status of
+`docker compose build`, so the installer runs it with
+`resources/docker-build-status.sh` as `MALCOLM_CONTAINER_RUNTIME`. That script
+passes every call through to `docker` and records the build's exit status.
 
 ### GitHub API rate limits
 
