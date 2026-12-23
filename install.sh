@@ -675,4 +675,13 @@ stage-complete zeek_packages_done zeek-packages-ready || zeek-packages-patch
 stage-complete build_done build-ready || malcolm-build
 
 info-message "Installation done."
+
+# Offer to free disk space used by the build. Images are kept.
+if [[ -t 0 ]]; then
+    info-message "The build leaves Docker build cache, apt cache and logs on disk."
+    bash "${MALIR_DIR}/clean.sh" || error-message "Cleaning failed. Run ${MALIR_DIR}/clean.sh to try again."
+else
+    info-message "Run ${MALIR_DIR}/clean.sh to free disk space used by the build."
+fi
+
 info-message "Start Malcolm by changing to the ~/Malcolm directory and run ./scripts/start."
