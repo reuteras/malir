@@ -93,7 +93,7 @@ function alkeme-ready() {
 function os-ready() {
     local package
     for package in apache2-utils ca-certificates curl jq moreutils openssl python3-ruamel.yaml python3-dotenv python3-dialog dialog; do
-        dpkg-query -W -f='${db:Status-Status}\n' "${package}" 2>/dev/null | grep -Fqx "installed" || return 1
+        grep -Fqx "installed" < <(dpkg-query -W -f='${db:Status-Status}\n' "${package}" 2>/dev/null) || return 1
     done
 }
 
@@ -153,15 +153,15 @@ function nfa-ready() {
     [[ -f ${MALCOLM_DIR}/nfa/config.ini ]] &&
         cmp -s "${MALIR_DIR}/resources/nfa-config.ini" "${MALCOLM_DIR}/nfa/config.ini" &&
         (cd "${MALCOLM_DIR}" && docker compose -f docker-compose.yml config --quiet &&
-            docker compose -f docker-compose.yml config --services | grep -Fqx nfa) &&
+            grep -Fqx nfa < <(docker compose -f docker-compose.yml config --services)) &&
         (cd "${MALCOLM_DIR}" && docker compose -f docker-compose-dev.yml config --quiet &&
-            docker compose -f docker-compose-dev.yml config --services | grep -Fqx nfa)
+            grep -Fqx nfa < <(docker compose -f docker-compose-dev.yml config --services))
 }
 
 function add-nfa-compose-service() {
     local compose_file="$1"
     local service_file="$2"
-    if docker compose -f "${compose_file}" config --services 2>/dev/null | grep -Fqx nfa; then
+    if grep -Fqx nfa < <(docker compose -f "${compose_file}" config --services 2>/dev/null); then
         return
     fi
     require-single-match '^services:$' "${compose_file}"
@@ -347,14 +347,67 @@ function malcolm-build() {
     fi
     malcolm-github-token
     replace-once '200000000' '100000000' '100000000' scripts/build.sh
-    echo "N" | GITHUB_TOKEN="${GITHUB_TOKEN:-}" MAXMIND_GEOIP_DB_ACCOUNT_ID="${MAXMIND_ID}" MAXMIND_GEOIP_DB_LICENSE_KEY="${MAXMIND_KEY}" ZEEK_DEB_ALTERNATE_DOWNLOAD_URL=https://malcolm.fyi/zeek ./scripts/build.sh ./docker-compose-dev.yml
-    info-message "Build done."
-    read -rp "Verify build status above. If it failed type 'exit' (otherwise hit enter): " dummy
-    if [[ ${dummy} == "exit" ]]; then
-        exit
+
+    local attempts="${MALIR_BUILD_ATTEMPTS:-3}"
+    local log_dir="${CONFIG_DIR}/build-logs"
+    local attempt log_file
+    [[ ${attempts} =~ ^[1-9][0-9]*$ ]] ||
+        error-exit-message "MALIR_BUILD_ATTEMPTS must be a positive integer, got '${attempts}'."
+    mkdir -p "${log_dir}"
+    for ((attempt = 1; attempt <= attempts; attempt++)); do
+        log_file="${log_dir}/build-$(date +%Y%m%d-%H%M%S)-attempt-${attempt}.log"
+        info-message "Build attempt ${attempt}/${attempts}, logging to ${log_file}."
+        if malcolm-build-attempt "${log_file}"; then
+            info-message "Build done."
+            touch "${CONFIG_DIR}/build_done"
+            return
+        fi
+        error-message "Build attempt ${attempt}/${attempts} failed. Last error lines from ${log_file}:"
+        grep -Ei 'error|failed' "${log_file}" | tail -n 15 >&2 || true
+        [[ ${attempt} -lt ${attempts} ]] || break
+        malcolm-build-clean "${attempt}"
+    done
+    error-exit-message "Build failed after ${attempts} attempts. Logs are in ${log_dir}. Rerun install.sh to try again."
+}
+
+# Run Malcolm's build script once. Succeeds only if every "docker compose build"
+# call succeeded, build.sh's own image checks passed and every image exists.
+function malcolm-build-attempt() {
+    local log_file="$1"
+    local status_file rc=0
+    status_file=$(mktemp)
+    echo "N" | GITHUB_TOKEN="${GITHUB_TOKEN:-}" MAXMIND_GEOIP_DB_ACCOUNT_ID="${MAXMIND_ID}" MAXMIND_GEOIP_DB_LICENSE_KEY="${MAXMIND_KEY}" \
+        ZEEK_DEB_ALTERNATE_DOWNLOAD_URL=https://malcolm.fyi/zeek \
+        MALCOLM_CONTAINER_RUNTIME="${MALIR_DIR}/resources/docker-build-status.sh" MALIR_BUILD_STATUS_FILE="${status_file}" \
+        ./scripts/build.sh ./docker-compose-dev.yml 2>&1 | tee "${log_file}" || rc=$?
+    if [[ ${rc} -ne 0 ]]; then
+        error-message "Malcolm build script exited with status ${rc}."
+    elif [[ ! -s ${status_file} ]]; then
+        error-message "No docker compose build status was recorded."
+        rc=1
+    elif grep -Fvxq 0 "${status_file}"; then
+        error-message "docker compose build failed."
+        rc=1
+    elif ! build-ready; then
+        error-message "One or more configured container images are missing after the build."
+        rc=1
     fi
-    build-ready || error-exit-message "One or more configured container images are missing after the build."
-    touch "${CONFIG_DIR}/build_done"
+    rm -f -- "${status_file}"
+    return "${rc}"
+}
+
+# Clean Docker caches before a retry, more aggressively on each later attempt.
+# Built images are kept, so a full rebuild is never forced on its own.
+function malcolm-build-clean() {
+    local attempt="$1"
+    if [[ ${attempt} -eq 1 ]]; then
+        info-message "Removing dangling build cache and images before retrying."
+        docker builder prune --force
+    else
+        info-message "Removing all build cache and dangling images before retrying."
+        docker builder prune --all --force
+    fi
+    docker image prune --force
 }
 
 # Function to get a GitHub token for the build. Malcolm passes it as a BuildKit
