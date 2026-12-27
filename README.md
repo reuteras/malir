@@ -1,5 +1,7 @@
 # malir
 
+<img src="assets/logo.png" alt="malir icon" width="96">
+
 A collection of scripts to simplify the install of [Malcolm][mal] for incident response (IR). The goal of this project is to have an installation of Malcolm with most tools installed, not a small and minimal installation.
 
 ## Installation
