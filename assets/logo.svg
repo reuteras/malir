@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>malir</title>
+  <rect width="512" height="512" fill="#0f4f4a"/>
+  <circle cx="224" cy="224" r="144" fill="#ffffff"/>
+  <path d="M332 332 L428 428" fill="none" stroke="#f5b83d" stroke-width="48" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M120 232 H176 L204 160 L244 292 L272 232 H328" fill="none" stroke="#0f4f4a" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
