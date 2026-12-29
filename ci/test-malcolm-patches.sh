@@ -54,6 +54,15 @@ for stage in configure maxmind zeek-intel arkime nginx nfa zeek-packages; do
     "${stage}-ready" || error-exit-message "Stage ${stage} is not ready after the changes."
 done
 
+info-message "Check the fields that api-query.sh uses."
+mapfile -t fields < <(sed -n 's/^ *[a-z0-9]*) echo "\([a-z0-9_.]*\)" ;;$/\1/p' "${MALIR}/api-query.sh")
+[[ ${#fields[@]} -gt 0 ]] || error-exit-message "No fields found in api-query.sh."
+for field in "${fields[@]}"; do
+    # Logstash writes a.b as [a][b].
+    grep -rFq "[${field//./][}]" logstash/pipelines ||
+        error-exit-message "Malcolm ${MALCOLM_VERSION} does not set the field ${field}."
+done
+
 info-message "Update the Zeek feeds."
 "${MALIR}/update.sh"
 zeek-intel-ready || error-exit-message "update.sh broke the Zeek feeds."
