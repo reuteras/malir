@@ -24,6 +24,8 @@ After the installation is finished you can optionally run the following command 
 
 Other scripts:
 
+- api-query.sh - Lists user agents, DNS queries and more from an uploaded PCAP.
+  See [Query the results](#query-the-results).
 - clean.sh - Free disk space: Docker build cache, apt package cache, unused
   packages and old systemd journal logs. Shows the size of each and asks before
   cleaning it (`-y` cleans everything without asking). Docker images are kept.
@@ -117,6 +119,25 @@ Some useful Malcolm links on 127.0.0.1:
 
 To upload files via command line connect to **sftp://USERNAME@localhost:8022/files/**.
 
+### Query the results
+
+**api-query.sh** counts the most common values in an uploaded PCAP with
+[Malcolm's API][api]: user agents, DNS queries, TLS server names, JA4
+fingerprints and Malcolm's severity tags. It only reads data.
+
+    ./api-query.sh tags
+    ./api-query.sh all -t case42
+    ./api-query.sh dns -t case42 -f 2022-03-21T14:00:00Z -T 2022-03-21T15:00:00Z
+
+Give every upload a unique tag in the upload form. Malcolm also creates tags from
+the file name, but splits it at `,`, `-` and `_`. The file
+`2022-03-21-traffic.pcap` gets the tags `2022`, `03`, `21` and `traffic`, which
+other uploads can share.
+
+The time is when the packets were captured, not when they were uploaded. Use `-j`
+for JSON output and `-h` to see all options. The script asks for the password
+unless `MALIR_ADMIN_PASSWORD` is set.
+
 ### Alkeme
 
 The installer adds [Alkeme][alkeme], Arkime's terminal interface. After Malcolm
@@ -208,6 +229,7 @@ improve the Malcolm installation inside an investigation VM. Case management, VM
 creation and evidence handling are out of scope.
 
   [alkeme]: https://arkime.com/alkeme
+  [api]: https://malcolm.fyi/docs/api.html
   [iss]: https://github.com/reuteras/malir/issues
   [las]: https://127.0.0.1/sessions
   [lda]: https://127.0.0.1/dashboards
