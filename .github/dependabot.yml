@@ -23,8 +23,12 @@ updates:
         patterns:
           - "*"
 
-  # resources/nfa pins the NFA commit that install.sh uses.
-  - package-ecosystem: "gitsubmodule"
+  # resources/nfa pins the NFA commit that install.sh uses. NFA has the same
+  # maintainer as malir, so no cooldown is needed. It must be set to 0, since
+  # Dependabot waits 3 days by default.
+  - package-ecosystem: "gitsubmodule" # zizmor: ignore[dependabot-cooldown]
     directory: "/"
     schedule:
       interval: "daily"
+    cooldown:
+      default-days: 0 # zizmor: ignore[dependabot-cooldown]
