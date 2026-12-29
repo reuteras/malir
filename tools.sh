@@ -1,10 +1,9 @@
 #!/bin/bash
 
-CONFIG_DIR="${HOME}/.config/malir"
+set -Eeuo pipefail
 
-echo "wireshark-common wireshark-common/install-setuid boolean true" | \
-    sudo debconf-set-selections
-export DEBIAN_FRONTEND=noninteractive
+CONFIG_DIR="${HOME}/.config/malir"
+MALIR_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
 
 # Functions to print messages
@@ -18,75 +17,77 @@ function error-message() {
 }
 
 
-function error-exit-message() {
-    (>&2 echo "**** ERROR: $*")
-        exit 1
-}
-
-
-# Install Google Chrome
-function install-google-chrome() {
-    if [[ "$(uname -m)" != "aarch64" ]]; then
-        if ! dpkg --status google-chrome-stable > /dev/null 2>&1 ; then
-            info-message "Installing Google Chrome."
-            wget -q https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
-            # shellcheck disable=SC2024
-            sudo dpkg -i google-chrome-stable_current_amd64.deb > /dev/null 2>&1 || true
-            # shellcheck disable=SC2024
-            sudo apt -qq -f -y install > /dev/null 2>&1
-            rm -f google-chrome-stable_current_amd64.deb
-            info-message "Adding Google Chrome to favorites."
-            gsettings set org.gnome.shell favorite-apps "$(gsettings get org.gnome.shell favorite-apps | sed s/.$//), 'google-chrome.desktop']"
-            xdg-settings set default-web-browser google-chrome.desktop
-        fi
-    else
-        if ! dpkg --status chromium > /dev/null 2>&1 ; then
-            info-message "Installing Chromium."
-            if test -e /etc/os-release && grep "Debian GNU" /etc/os-release > /dev/null; then
-                sudo apt install -yqq chromium > /dev/null 2>&1
-                info-message "Adding Chromium to favorites and set default."
-                gsettings set org.gnome.shell favorite-apps "$(gsettings get org.gnome.shell favorite-apps | sed s/.$//), 'chromium.desktop']"
-                xdg-settings set default-web-browser chromium.desktop
-            else
-                sudo apt install -yqq chromium-browser > /dev/null 2>&1
-                info-message "Adding Chromium to favorites and set default."
-                gsettings set org.gnome.shell favorite-apps "$(gsettings get org.gnome.shell favorite-apps | sed s/.$//), 'chromium_chromium.desktop']"
-                xdg-settings set default-web-browser chromium_chromium.desktop
-            fi
-        fi
+# Show the output of a command only if it fails
+function run-quiet() {
+    local output
+    if ! output=$("$@" 2>&1); then
+        echo "${output}" >&2
+        error-message "Command failed: $*"
+        return 1
     fi
-    touch "${CONFIG_DIR}/google_done"
 }
 
 
-# Set different background
-function malcolm-background() {
-    info-message "Set background."
-    gsettings set org.gnome.desktop.background picture-uri "file:///home/${USER}/malir/resources/bg.jpg"
-    touch "${CONFIG_DIR}/background_done"
+function apt-install() {
+    run-quiet sudo DEBIAN_FRONTEND=noninteractive apt-get install -y "$@"
 }
 
 
-# Add terminal to favorite apps
-if ! gsettings get org.gnome.shell favorite-apps | grep "org.gnome.Terminal.desktop" > /dev/null ; then
-    info-message "Add Terminal to favorite apps."
-    gsettings set org.gnome.shell favorite-apps "$(gsettings get org.gnome.shell favorite-apps | sed s/.$//), 'org.gnome.Terminal.desktop']"
-fi
+# The desktop settings need GNOME and a graphical session
+function desktop-available() {
+    command -v gsettings > /dev/null &&
+        gsettings get org.gnome.shell favorite-apps > /dev/null 2>&1
+}
 
+
+function add-favorite() {
+    local app="$1"
+    local favorites
+    favorites=$(gsettings get org.gnome.shell favorite-apps)
+    [[ ${favorites} != *"'${app}'"* ]] || return 0
+    info-message "Add ${app} to favorites."
+    if [[ ${favorites} == *"[]" ]]; then
+        gsettings set org.gnome.shell favorite-apps "['${app}']"
+    else
+        gsettings set org.gnome.shell favorite-apps "${favorites%]}, '${app}']"
+    fi
+}
+
+
+function configure-desktop() {
+    add-favorite org.gnome.Terminal.desktop
+    add-favorite chromium.desktop
+    if [[ ! -e "${CONFIG_DIR}/google_done" ]]; then
+        info-message "Set Chromium as default browser."
+        xdg-settings set default-web-browser chromium.desktop
+        touch "${CONFIG_DIR}/google_done"
+    fi
+    if [[ ! -e "${CONFIG_DIR}/background_done" ]]; then
+        info-message "Set background."
+        gsettings set org.gnome.desktop.background picture-uri "file://${MALIR_DIR}/resources/bg.jpg"
+        touch "${CONFIG_DIR}/background_done"
+    fi
+}
+
+
+mkdir -p "${CONFIG_DIR}"
+echo "wireshark-common wireshark-common/install-setuid boolean true" | \
+    sudo debconf-set-selections
 
 info-message "Update apt."
-sudo apt -qq update > /dev/null 2>&1
+run-quiet sudo apt-get update
 info-message "Install packages."
-sudo apt install -y -qq \
+apt-install \
+    7zip \
     ascii \
-    bless \
     bsdgames \
+    chromium \
     dos2unix \
     exfat-fuse \
+    ghex \
     git \
     jq \
     ngrep \
-    p7zip \
     python3-yara \
     screen \
     sqlite3 \
@@ -95,7 +96,7 @@ sudo apt install -y -qq \
     tcpslice \
     tmux \
     tshark \
-    unrar \
+    unrar-free \
     vim \
     vim-doc \
     vim-scripts \
@@ -104,7 +105,11 @@ sudo apt install -y -qq \
     wswedish \
     yara \
     yara-doc \
-    zip > /dev/null 2>&1
+    zip
 
-test -e "${CONFIG_DIR}/google_done" || install-google-chrome
-test -e "${CONFIG_DIR}/background_done" || malcolm-background
+if desktop-available; then
+    configure-desktop
+else
+    info-message "No GNOME session found, skipping the desktop settings. Run tools.sh from the desktop to apply them."
+fi
+info-message "Tools installed."

@@ -106,9 +106,13 @@ function maxmind-ready() {
         ! grep -Eq '^MAXMIND_GEOIP_DB_LICENSE_KEY=0$' "${file}"
 }
 
+function admin-account-exists() {
+    grep -Eqs '^admin:.+' "${MALCOLM_DIR}/nginx/htpasswd"
+}
+
 function configure-ready() {
     local settings_file
-    grep -Eq '^admin:.+' "${MALCOLM_DIR}/nginx/htpasswd" || return 1
+    admin-account-exists || return 1
     settings_file=$(mktemp --suffix=.json)
     if ! (cd "${MALCOLM_DIR}" && ./scripts/configure --dry-run --non-interactive --settings-scope config --export-malcolm-config-file "${settings_file}" >/dev/null); then
         rm -f "${settings_file}"
@@ -319,6 +323,11 @@ function malcolm-auth-configure() (
     ./scripts/configure --auth --non-interactive --import-malcolm-config-file "${auth_file}"
 )
 
+# Keep the existing accounts and passwords, but create any that are missing.
+function malcolm-auth-keep() {
+    ./scripts/configure --auth --non-interactive
+}
+
 # Change Malcolm's settings with its scripted configuration
 function malcolm-configure-settings() {
     cd "${MALCOLM_DIR}" || exit
@@ -354,12 +363,44 @@ function malcolm-configure() {
     info-message "Starting automatic configuration of Malcolm"
     malcolm-configure-settings
     sudo python3 scripts/install.py --non-interactive
-    malcolm-auth-configure
+    # Don't reset the password of an existing installation to the default.
+    if [[ -z ${MALIR_ADMIN_PASSWORD:-} ]] && admin-account-exists; then
+        malcolm-auth-keep
+    else
+        malcolm-auth-configure
+    fi
     configure-ready || error-exit-message "Malcolm configuration validation failed."
     info-message "Configuration of Malcolm done."
     touch "${CONFIG_DIR}/configure_done"
     info-message "Reboot to update settings. Then run the script install.sh again."
     exit
+}
+
+# Use the DNS server in MALIR_BUILD_DNS during the build. The system's own DNS
+# settings are used if it isn't set.
+function build-dns-set() {
+    local backup="${CONFIG_DIR}/resolv.conf.backup"
+    build-dns-restore # after an interrupted build
+    [[ -n ${MALIR_BUILD_DNS:-} ]] || return 0
+    [[ ${MALIR_BUILD_DNS} =~ ^[0-9A-Fa-f.:]+$ ]] ||
+        error-exit-message "MALIR_BUILD_DNS must be an IP address, got '${MALIR_BUILD_DNS}'."
+    info-message "Use DNS server ${MALIR_BUILD_DNS} during the build."
+    cat /etc/resolv.conf >"${backup}"
+    trap build-dns-restore EXIT
+    { echo "nameserver ${MALIR_BUILD_DNS}"; grep -v '^nameserver' "${backup}" || true; } |
+        sudo tee /etc/resolv.conf >/dev/null
+}
+
+function build-dns-restore() {
+    local backup="${CONFIG_DIR}/resolv.conf.backup"
+    [[ -f ${backup} ]] || return 0
+    # shellcheck disable=SC2024
+    if sudo tee /etc/resolv.conf <"${backup}" >/dev/null; then
+        rm -f -- "${backup}"
+        info-message "Restored /etc/resolv.conf."
+    else
+        error-message "Could not restore /etc/resolv.conf. The original is in ${backup}."
+    fi
 }
 
 # Change Malcolm's build script. Run from the Malcolm directory.
@@ -371,7 +412,7 @@ function malcolm-build-patch() {
 function malcolm-build() {
     info-message "Starting build process for docker containers."
     info-message "This will take some time..."
-    sudo sed -i -e "s/nameserver .*/nameserver 8.8.8.8/" /etc/resolv.conf
+    build-dns-set
     cd "${MALCOLM_DIR}" || exit
     MAXMIND_ID="${MAXMIND_ID:-${MAXMIND_GEOIP_DB_ACCOUNT_ID:-}}"
     MAXMIND_KEY="${MAXMIND_KEY:-${MAXMIND_GEOIP_DB_LICENSE_KEY:-}}"
@@ -398,6 +439,7 @@ function malcolm-build() {
         log_file="${log_dir}/build-$(date +%Y%m%d-%H%M%S)-attempt-${attempt}.log"
         info-message "Build attempt ${attempt}/${attempts}, logging to ${log_file}."
         if malcolm-build-attempt "${log_file}"; then
+            build-dns-restore
             info-message "Build done."
             touch "${CONFIG_DIR}/build_done"
             return
@@ -700,7 +742,7 @@ function add-nfa() {
 
 # End of functions
 
-# Only define the functions when sourced, which ci/test-malcolm-patches.sh does.
+# Only define the functions when sourced, which upgrade.sh and the tests in ci do.
 if [[ ${BASH_SOURCE[0]} != "$0" ]]; then
     return 0
 fi
@@ -734,10 +776,9 @@ else
     [[ ${MALCOLM_REMOTE} == "https://github.com/idaholab/Malcolm.git" ||
         ${MALCOLM_REMOTE} == "git@github.com:idaholab/Malcolm.git" ]] ||
         error-exit-message "Existing Malcolm checkout has an unexpected origin: ${MALCOLM_REMOTE:-none}."
-    EXPECTED_COMMIT=$(git rev-list -n 1 "${MALCOLM_VERSION}" 2>/dev/null || true)
-    [[ -n ${EXPECTED_COMMIT} ]] || error-exit-message "Tag ${MALCOLM_VERSION} is not available in the existing Malcolm checkout."
-    [[ $(git rev-parse HEAD) == "${EXPECTED_COMMIT}" ]] ||
-        error-exit-message "Existing Malcolm checkout does not match ${MALCOLM_VERSION}."
+    EXPECTED_COMMIT=$(git rev-parse --verify --quiet "refs/tags/${MALCOLM_VERSION}^{commit}" || true)
+    [[ -n ${EXPECTED_COMMIT} && $(git rev-parse HEAD) == "${EXPECTED_COMMIT}" ]] ||
+        error-exit-message "Existing Malcolm checkout is not ${MALCOLM_VERSION}. Run ${MALIR_DIR}/upgrade.sh to upgrade it."
 fi
 
 stage-complete os_done os-ready || update-os
