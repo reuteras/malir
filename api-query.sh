@@ -8,7 +8,6 @@ set -Eeuo pipefail
 QUERIES="useragents dns tls ja4 severity"
 
 URL="${MALCOLM_URL:-https://localhost}"
-PASSWORD_FILE="${HOME}/.config/malir/admin-password"
 ADMIN_USER="${MALIR_ADMIN_USER:-admin}"
 TAG=""
 ALL_UPLOADS=false
@@ -46,9 +45,10 @@ Options:
 The time is when the packets were captured, not when they were uploaded. Use
 UTC, like 2022-03-21T14:00:00Z.
 
-The password is read from MALIR_ADMIN_PASSWORD, or for localhost from the file
-that install.sh saves a generated password in. Otherwise it is asked for. MALIR_ADMIN_USER
-changes the user from admin and MALCOLM_URL the address from https://localhost.
+The password is read from MALIR_ADMIN_PASSWORD. If it isn't set, malir's default
+password is tried on localhost, and otherwise the password is asked for.
+MALIR_ADMIN_USER changes the user from admin and MALCOLM_URL the address from
+https://localhost.
 
 Exit status: 0 success, 1 error, 2 wrong usage, 3 incomplete results.
 USAGE
@@ -87,6 +87,11 @@ function curl-quote() {
     printf '"%s"' "${value//\"/\\\"}"
 }
 
+function default-password-valid() {
+    curl --silent --insecure --fail --max-time 10 --output /dev/null \
+        --user "${ADMIN_USER}:password" "${URL%/}/mapi/ping"
+}
+
 # Send a query and print the response. A POST request is used since the API
 # ignores a filter that it can't parse in a GET request.
 function api-aggregate() {
@@ -111,7 +116,7 @@ function api-aggregate() {
     response="${response%$'\n'*}"
     case "${status}" in
     200) ;;
-    401) error-exit "Wrong user name or password for ${ADMIN_USER}. Set MALIR_ADMIN_PASSWORD if it was changed." ;;
+    401) error-exit "Wrong user name or password for ${ADMIN_USER}." ;;
     403) error-exit "${ADMIN_USER} is not allowed to use the API." ;;
     502 | 503 | 504) error-exit "Malcolm is not ready yet (HTTP ${status}). Try again in a few minutes." ;;
     *)
@@ -212,8 +217,8 @@ done
 
 if [[ -n ${MALIR_ADMIN_PASSWORD:-} ]]; then
     PASSWORD="${MALIR_ADMIN_PASSWORD}"
-elif ${LOCAL} && [[ ${ADMIN_USER} == "admin" && -s ${PASSWORD_FILE} ]]; then
-    PASSWORD=$(cat "${PASSWORD_FILE}")
+elif ${LOCAL} && default-password-valid; then
+    PASSWORD="password"
 elif [[ -t 0 ]]; then
     read -rsp "Password for ${ADMIN_USER} on ${URL}: " PASSWORD
     echo >&2

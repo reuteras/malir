@@ -34,21 +34,17 @@ function arkime-secret() {
     sed -n 's/^ARKIME_PASSWORD_SECRET=//p' config/arkime-secret.env | tr -d "'\""
 }
 
-info-message "Check the generated passwords."
+info-message "Check the default password and the generated Arkime secret."
 unset MALIR_ADMIN_PASSWORD MALIR_ARKIME_PASSWORD_SECRET
 malcolm-auth-configure
-generated=$(cat "${ADMIN_PASSWORD_FILE}")
+admin-password-valid password || error-exit-message "The default password doesn't work."
 secret=$(arkime-secret)
-[[ ${#generated} -eq 20 && $(stat -c %a "${ADMIN_PASSWORD_FILE}") == 600 ]] ||
-    error-exit-message "The generated password was not saved correctly."
-admin-password-valid "${generated}" || error-exit-message "The generated password doesn't work."
 [[ ${#secret} -eq 40 ]] || error-exit-message "No Arkime secret was generated."
 
 # Contains characters that are special to sed, awk, ConfigParser and the shell.
 # shellcheck disable=SC2016
 export MALIR_ADMIN_PASSWORD='p%a&|\"x y%%$1'
 malcolm-auth-configure
-[[ ! -e ${ADMIN_PASSWORD_FILE} ]] || error-exit-message "The replaced password is still saved."
 [[ $(arkime-secret) == "${secret}" ]] || error-exit-message "The Arkime secret was changed."
 configure-ready || error-exit-message "Malcolm configuration validation failed."
 
