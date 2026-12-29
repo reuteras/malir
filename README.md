@@ -6,7 +6,7 @@ A collection of scripts to simplify the install of [Malcolm][mal] for incident r
 
 ## Installation
 
-Scripts are only tested on Debian 13 running on arm64 (Apple M1 and later). It's recommended running the script in a virtual machine.
+The installer requires Debian 13 on arm64, for example in a virtual machine on an Apple M1 or later. It stops on other systems. It's recommended to use a virtual machine.
 
 Start by cloning the repository and entering it. If you don't have git installed start with **sudo apt install -y git**. The script assumes that the repo is checked out in your home directory.
 
@@ -33,6 +33,8 @@ Other scripts:
 - generate-tor-exit-intel.sh - Generates a date-specific Zeek intelligence file
   containing Tor exit nodes.
 - update.sh - Updates Zeek feeds. Must restart Malcolm afterwards.
+- upgrade.sh - Upgrades Malcolm to the version in **install.sh**. See
+  [Upgrade Malcolm](#upgrade-malcolm).
 
 ### Tor exit-node intelligence
 
@@ -60,6 +62,26 @@ Set `MALIR_ADMIN_PASSWORD` in the environment to use a different password. Set
 [NFA][nfa] logs in with the same admin password. Set `MALIR_ADMIN_PASSWORD` when
 rerunning **install.sh** after the reboot too, otherwise the script asks for it.
 If you change the password in Malcolm later, rerun **install.sh** to update NFA.
+
+### Upgrade Malcolm
+
+A daily workflow opens a pull request when Malcolm or Alkeme has a new release.
+After it is merged, take a snapshot of the VM and run the following commands to
+upgrade an existing installation:
+
+    cd ~/malir
+    git pull
+    ./upgrade.sh
+
+The script stops Malcolm, checks out the new version, applies your settings and
+malir's changes to it and rebuilds the containers. Passwords, certificates and
+data are kept. If it is interrupted during the build, run **install.sh** to
+continue. Start Malcolm again when it is done.
+
+The old configuration is saved in `~/.config/malir/upgrades/`, readable only by
+you since it contains passwords. Changes that you made yourself in files that are
+part of Malcolm's Git repository are not applied to the new version. They are
+saved in `local-changes.patch` in the same place.
 
 ### Update NFA
 
@@ -128,6 +150,17 @@ Malcolm's `scripts/build.sh` does not check the exit status of
 `resources/docker-build-status.sh` as `MALCOLM_CONTAINER_RUNTIME`. That script
 passes every call through to `docker` and records the build's exit status.
 
+### DNS problems during the build
+
+The build uses the DNS servers of the VM. If lookups fail during the build, set
+`MALIR_BUILD_DNS` to use another server. `/etc/resolv.conf` is restored after the
+build:
+
+    MALIR_BUILD_DNS=9.9.9.9 ./install.sh
+
+Older versions of malir changed the DNS server to `8.8.8.8` permanently. Check
+`/etc/resolv.conf` if you installed with one of them.
+
 ### GitHub API rate limits
 
 The nginx documentation build (Jekyll) queries the GitHub API and can fail when
@@ -161,120 +194,21 @@ Changed files:
 
 ### Test the changes
 
-CI runs `ci/test-malcolm-patches.sh`, which makes these changes to a fresh clone
+CI runs `ci/test-upgrade.sh`, which tests the upgrade from the previous Malcolm
+release, and `ci/test-malcolm-patches.sh`, which makes these changes to a fresh clone
 of the pinned Malcolm version, checks the Docker Compose files and starts the
-pinned NFA commit. Only the NFA image is built. The script works in a temporary
-directory, but needs Docker and the packages listed in the workflow. Do not run
+pinned NFA commit. Only the NFA image is built. The scripts work in a temporary
+directory, but need Docker and the packages listed in the workflow. Do not run
 it on a computer where Malcolm is installed, since it replaces the NFA image.
 
-## Backlog and implementation options
+## Backlog
 
-The options below are scoped to improving the Malcolm installation inside an
-investigation VM. Case management, VM creation and evidence handling are out of
-scope for malir.
+Ideas and planned improvements are tracked as [issues][iss]. The scope is to
+improve the Malcolm installation inside an investigation VM. Case management, VM
+creation and evidence handling are out of scope.
 
-### Threat intelligence
-
-- [ ] Configure [STIX and TAXII][sta].
-  - Malcolm already supports static STIX files and TAXII subscriptions. Start
-    with a static, versioned STIX file in `~/Malcolm/zeek/intel/STIX/`.
-  - Add an optional malir resource only if the same public TAXII feed is useful
-    across most investigations. Keep credentials and case-specific endpoints out
-    of this repository.
-- [ ] Configure [MISP feeds][mis].
-  - Malcolm already supports static MISP files and MISP feed subscriptions. A
-    static export is the most reproducible option for an investigation VM.
-  - Provide a documented template rather than a default live feed. MISP URLs,
-    API keys and TLS settings are environment-specific.
-
-### Analysis and enrichment
-
-- [ ] Evaluate additional [Zeek scripts and plugins][crp].
-  - First inventory the large set already built into Malcolm and identify a
-    concrete missing protocol or detection. Do not add plugins speculatively.
-  - For a small Zeek script, install it as a local script loaded by Malcolm. For
-    a compiled plugin, pin its source commit and extend the Zeek image build.
-  - Add a PCAP fixture and assert the expected Zeek log or notice before making
-    any plugin part of the default installation.
-- [ ] Evaluate [RITA][rita].
-  - **Preferred experiment:** run RITA separately against the Zeek logs produced
-    from a test PCAP and compare its beaconing findings with Malcolm dashboards.
-  - **Possible integration:** use the official [RITA container][rita-container],
-    which is published for `linux/arm64`, as an optional Compose service. Feed it
-    Malcolm's Zeek logs and ingest a small, stable JSON or CSV export into
-    Malcolm as third-party logs if that adds useful pivots.
-  - RITA's documented host installer matrix lists `amd64`, but that does not
-    prevent a container-based integration on malir's Debian ARM64 target.
-  - Do not add RITA to the default build until the workflow has useful output,
-    acceptable resource usage on ARM64 and an automated smoke test. Its database
-    and transitive runtime dependencies materially increase the installation.
-- [ ] Decide whether to customize [event severity scoring][sev].
-  - Keep Malcolm's `logstash/maps/malcolm_severity.yaml` defaults initially and
-    evaluate false positives using representative investigation PCAPs.
-  - If tuning is justified, store a complete version-specific map under
-    `resources/`, copy it during installation and validate every score is from
-    `0` through `100`. A score of `0` disables a category.
-  - Prefer tuning `FREQ_SEVERITY_THRESHOLD`,
-    `TOTAL_MEGABYTES_SEVERITY_THRESHOLD` and `SENSITIVE_COUNTRY_CODES` before
-    maintaining a full map fork.
-- [ ] Review Arkime `smtpIpHeaders`.
-  - Upstream already extracts `X-Originating-IP` and
-    `X-Barracuda-Apparent-Source-IP` in v26.08.0.
-  - Add headers only when a PCAP corpus demonstrates a missing mail-gateway
-    header. Put the complete override in `resources/config-local.ini` and retain
-    the upstream defaults because an override replaces the list.
-
-### Querying and alerting
-
-- [ ] Add small [Malcolm API][api] query examples.
-  - Start with a dependency-free shell script using `curl` and `jq` against the
-    field-aggregation API. Useful examples include HTTP user agents, DNS queries,
-    TLS server names, JA4 fingerprints and severity tags.
-  - Accept the uploaded-PCAP tag and time range as arguments so queries do not
-    mix results from unrelated uploads.
-  - Keep examples read-only. Automated report generation should be a separate
-    decision after the queries prove useful interactively.
-- [ ] Evaluate [alerting][ale].
-  - Malcolm already provides a disabled loopback example that reindexes alerts
-    with `event.dataset: alerting`.
-  - For investigation VMs, create a small set of disabled monitor templates for
-    high-severity events or specific indicators. Let the analyst enable them when
-    useful; do not run continuous production-style notifications by default.
-
-### Additional input formats
-
-- [ ] Decide whether [third-party logs][ftl] belong in malir.
-  - PCAP analysis needs no external forwarder. Malcolm can already upload Zeek
-    logs and Windows event logs in supported archives.
-  - Add configuration only if a repeatable investigation requires correlating a
-    specific log format with PCAP results. Prefer uploaded files over opening a
-    network listener in the VM.
-
-### Completed items
-
-- [x] Tag Tor exit nodes using `generate-tor-exit-intel.sh`.
-  - The script uses the union of all official Tor Project CollecTor snapshots for
-    the specified day and records the archive digest for reproducibility.
-  - An alternative would be to expose the list through MISP or TAXII, but that
-    introduces another service or account and is excessive for a standalone VM.
-- [x] Enable frequency scoring.
-  - Malcolm's `freq` integration scores entropy in DNS names and TLS server
-    names. The v26.08.0 installer enables it by default.
-  - Future work should tune `FREQ_SEVERITY_THRESHOLD` using representative PCAPs
-    rather than modifying the `freq` container. Lower values flag fewer,
-    higher-entropy names; higher values flag more names.
-- [x] Retire the `cidr-map.txt` task.
-  - Malcolm v26.08.0 no longer contains that file. Use Malcolm's local NetBox
-    inventory and enrichment when subnet and asset context is available, or add
-    it manually inside the VM for a particular investigation.
-- [x] Add [NFA][nfa] and expose it through Malcolm's internal nginx proxy.
-- [x] Add Arkime right-click actions for NFA and external lookup sites.
-
-  [ale]: https://malcolm.fyi/docs/alerting.html
   [alkeme]: https://arkime.com/alkeme
-  [api]: https://malcolm.fyi/docs/api.html
-  [crp]: https://malcolm.fyi/docs/custom-rules.html
-  [ftl]: https://malcolm.fyi/docs/third-party-logs.html
+  [iss]: https://github.com/reuteras/malir/issues
   [las]: https://127.0.0.1/sessions
   [lda]: https://127.0.0.1/dashboards
   [lef]: https://127.0.0.1/extracted-files/
@@ -283,9 +217,4 @@ scope for malir.
   [lup]: https://127.0.0.1/upload
   [mal]: https://github.com/idaholab/Malcolm
   [maw]: https://www.malware-traffic-analysis.net/
-  [mis]: https://malcolm.fyi/docs/zeek-intel.html#misp
   [nfa]: https://github.com/reuteras/nfa
-  [rita]: https://github.com/activecm/rita
-  [rita-container]: https://github.com/activecm/rita/pkgs/container/rita
-  [sev]: https://malcolm.fyi/docs/severity.html
-  [sta]: https://malcolm.fyi/docs/zeek-intel.html#stix-and-taxii

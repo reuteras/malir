@@ -10,6 +10,8 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # Started by update-versions.yml for its pull requests
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -79,6 +81,15 @@ jobs:
 
       - name: Test patches
         run: ./ci/test-malcolm-patches.sh
+
+      - name: Test upgrade from the previous Malcolm version
+        run: ./ci/test-upgrade.sh
+
+      - name: Test Alkeme installation
+        run: |
+          source ./install.sh
+          mkdir -p "$CONFIG_DIR"
+          install-alkeme
 
   # The required check (ruleset required-checks) that Dependabot auto-merge
   # waits for; see dev-docs docs/github.md.

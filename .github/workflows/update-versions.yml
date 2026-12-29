@@ -1,0 +1,80 @@
+---
+# Opens a pull request when Malcolm or Alkeme has a new release. Dependabot
+# can't track the versions in install.sh. The pull requests are not merged
+# automatically.
+#
+# Requires "Allow GitHub Actions to create and approve pull requests" in the
+# repository's settings under Actions > General.
+name: Update versions
+
+"on":
+  schedule:
+    - cron: "17 13 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: update-versions
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: Update ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    # Other branches would become the base of the new branch.
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [malcolm, alkeme]
+    permissions:
+      actions: write # start the linter workflow for the new branch
+      contents: write # push the new branch
+      pull-requests: write # open the pull request
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NAME: ${{ matrix.name }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Open a pull request for a new version
+        run: |
+          version=$(./ci/update-version.sh "$NAME")
+          if [ -z "$version" ]; then
+            echo "No new version of $NAME."
+            exit 0
+          fi
+          branch="update/$NAME-$version"
+          count=$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=all \
+            -f head="$GITHUB_REPOSITORY_OWNER:$branch" --jq length)
+          if [ "$count" -gt 0 ]; then
+            echo "There is already a pull request for $NAME $version."
+            exit 0
+          fi
+
+          gh auth setup-git
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch --create "$branch"
+          git commit --all --message "Update $NAME to $version"
+          # The branch only exists without a pull request if an earlier run failed.
+          git push --force origin "$branch"
+
+          case "$NAME" in
+            malcolm) repo=idaholab/Malcolm ;;
+            alkeme) repo=arkime/alkeme ;;
+          esac
+          body="Release notes: https://github.com/$repo/releases/tag/$version"
+          if [ "$NAME" = malcolm ]; then
+            body="$body
+
+          After merging, upgrade existing installations with \`git pull\` and \`./upgrade.sh\`."
+          fi
+          gh pr create --base main --head "$branch" \
+            --title "Update $NAME to $version" --body "$body"
+          # Events from GITHUB_TOKEN don't start workflows, except this one.
+          gh workflow run linter.yml --ref "$branch"
