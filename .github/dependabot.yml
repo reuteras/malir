@@ -22,3 +22,9 @@ updates:
       pre-commit-deps:
         patterns:
           - "*"
+
+  # resources/nfa pins the NFA commit that install.sh uses.
+  - package-ecosystem: "gitsubmodule"
+    directory: "/"
+    schedule:
+      interval: "daily"

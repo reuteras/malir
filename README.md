@@ -28,7 +28,8 @@ Other scripts:
   packages and old systemd journal logs. Shows the size of each and asks before
   cleaning it (`-y` cleans everything without asking). Docker images are kept.
   The installer offers to run it when the installation is done.
-- download-test-pcaps.sh - Downloads some sample pcaps from [Malware-Traffic-Analysis.net][maw].
+- download-test-pcaps.sh - Downloads some sample pcaps from
+  [Malware-Traffic-Analysis.net][maw] to `~/Downloads/malir-pcaps`.
 - generate-tor-exit-intel.sh - Generates a date-specific Zeek intelligence file
   containing Tor exit nodes.
 - update.sh - Updates Zeek feeds. Must restart Malcolm afterwards.
@@ -55,6 +56,22 @@ intelligence loader.
 The script sets the username to `admin` and the default password to `password`.
 Set `MALIR_ADMIN_PASSWORD` in the environment to use a different password. Set
 `MALIR_ARKIME_PASSWORD_SECRET` to override the default Arkime secret.
+
+[NFA][nfa] logs in with the same admin password. Set `MALIR_ADMIN_PASSWORD` when
+rerunning **install.sh** after the reboot too, otherwise the script asks for it.
+If you change the password in Malcolm later, rerun **install.sh** to update NFA.
+
+### Update NFA
+
+The NFA commit is pinned by the `resources/nfa` Git submodule. Dependabot checks
+for new commits daily and its pull requests are merged automatically when the
+checks pass. The submodule doesn't have to be checked out. To update an existing
+installation, which also rebuilds the NFA image, run the following commands and
+restart Malcolm:
+
+    cd ~/malir
+    git pull
+    ./install.sh
 
 ### Start
 
@@ -259,7 +276,7 @@ scope for malir.
   [mal]: https://github.com/idaholab/Malcolm
   [maw]: https://www.malware-traffic-analysis.net/
   [mis]: https://malcolm.fyi/docs/zeek-intel.html#misp
-  [nfa]: https://github.com/ansv46/nfa.git
+  [nfa]: https://github.com/reuteras/nfa
   [rita]: https://github.com/activecm/rita
   [rita-container]: https://github.com/activecm/rita/pkgs/container/rita
   [sev]: https://malcolm.fyi/docs/severity.html
