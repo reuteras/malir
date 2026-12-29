@@ -232,6 +232,10 @@ pinned NFA commit. Only the NFA image is built. The scripts work in a temporary
 directory, but need Docker and the packages listed in the workflow. Do not run
 it on a computer where Malcolm is installed, since it replaces the NFA image.
 
+CI also runs [bats](https://github.com/bats-core/bats-core) tests in `tests/`
+for `ci/update-version.sh` and `generate-tor-exit-intel.sh`. They stub `gh` and
+`curl`, so they are safe to run anywhere with GNU tools: `bats tests/`.
+
 ## Backlog
 
 Ideas and planned improvements are tracked as [issues][iss]. The scope is to
