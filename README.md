@@ -159,6 +159,14 @@ Changed files:
 - ~/Malcolm/arkime/etc/config.ini - Modify settings for Arkime
 - ~/Malcolm/arkime/etc/config-local.ini - Add this file
 
+### Test the changes
+
+CI runs `ci/test-malcolm-patches.sh`, which makes these changes to a fresh clone
+of the pinned Malcolm version, checks the Docker Compose files and starts the
+pinned NFA commit. Only the NFA image is built. The script works in a temporary
+directory, but needs Docker and the packages listed in the workflow. Do not run
+it on a computer where Malcolm is installed, since it replaces the NFA image.
+
 ## Backlog and implementation options
 
 The options below are scoped to improving the Malcolm installation inside an

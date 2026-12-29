@@ -57,12 +57,35 @@ jobs:
           VALIDATE_SPELL_CODESPELL: false
           VALIDATE_YAML_PRETTIER: false
 
+  # Applies install.sh's changes to the pinned Malcolm version and starts the
+  # pinned NFA commit. Runs on arm64, like the installer.
+  malcolm-patches:
+    name: Malcolm patches
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y apache2-utils dialog jq moreutils \
+            python3-dialog python3-dotenv python3-ruamel.yaml
+
+      - name: Test patches
+        run: ./ci/test-malcolm-patches.sh
+
   # The required check (ruleset required-checks) that Dependabot auto-merge
   # waits for; see dev-docs docs/github.md.
   checks-passed:
     name: Checks passed
     if: always()
-    needs: [build]
+    needs: [build, malcolm-patches]
     runs-on: ubuntu-latest
     permissions: {}
     steps:

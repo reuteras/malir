@@ -319,9 +319,8 @@ function malcolm-auth-configure() (
     ./scripts/configure --auth --non-interactive --import-malcolm-config-file "${auth_file}"
 )
 
-# Function to configure Malcolm
-function malcolm-configure() {
-    info-message "Starting automatic configuration of Malcolm"
+# Change Malcolm's settings with its scripted configuration
+function malcolm-configure-settings() {
     cd "${MALCOLM_DIR}" || exit
 
     # From https://malcolm.fyi/docs/malcolm-config.html#CommandLineConfig
@@ -348,7 +347,12 @@ EOF
     # clean up
     rm -f "${SETTINGS_FILE}" "${JQ_FILE}"
     # End from https://malcolm.fyi/docs/malcolm-config.html#CommandLineConfig
+}
 
+# Function to configure Malcolm
+function malcolm-configure() {
+    info-message "Starting automatic configuration of Malcolm"
+    malcolm-configure-settings
     sudo python3 scripts/install.py --non-interactive
     malcolm-auth-configure
     configure-ready || error-exit-message "Malcolm configuration validation failed."
@@ -356,6 +360,11 @@ EOF
     touch "${CONFIG_DIR}/configure_done"
     info-message "Reboot to update settings. Then run the script install.sh again."
     exit
+}
+
+# Change Malcolm's build script. Run from the Malcolm directory.
+function malcolm-build-patch() {
+    replace-once '200000000' '100000000' '100000000' scripts/build.sh
 }
 
 # Function to build Malcolm containers
@@ -377,7 +386,7 @@ function malcolm-build() {
         fi
     fi
     malcolm-github-token
-    replace-once '200000000' '100000000' '100000000' scripts/build.sh
+    malcolm-build-patch
 
     local attempts="${MALIR_BUILD_ATTEMPTS:-3}"
     local log_dir="${CONFIG_DIR}/build-logs"
@@ -570,7 +579,7 @@ function malcolm-zeek-intel() {
     CDIR="$(pwd)"
     cd "${MALCOLM_DIR}/zeek/intel" || exit
     [[ -d Zeek-Intelligence-Feeds ]] ||
-        git clone --quiet https://github.com/CriticalPathSecurity/Zeek-Intelligence-Feeds.git
+        git clone --quiet --depth 1 https://github.com/CriticalPathSecurity/Zeek-Intelligence-Feeds.git
     cd "${MALCOLM_DIR}" || exit
     replace-all '/usr/local/zeek/share/zeek/site/Zeek-Intelligence-Feeds' '/opt/zeek/share/zeek/site/intel/Zeek-Intelligence-Feeds' '/opt/zeek/share/zeek/site/intel/Zeek-Intelligence-Feeds' zeek/intel/Zeek-Intelligence-Feeds/main.zeek
     cd "${CDIR}" || exit
@@ -690,6 +699,11 @@ function add-nfa() {
 }
 
 # End of functions
+
+# Only define the functions when sourced, which ci/test-malcolm-patches.sh does.
+if [[ ${BASH_SOURCE[0]} != "$0" ]]; then
+    return 0
+fi
 
 # Create directory for status of installation and setup
 info-message "Start installation of Malcolm and extra tools."
