@@ -9,9 +9,6 @@ set -Eeuo pipefail
 MALIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 WORK_DIR=$(mktemp -d)
 export HOME="${WORK_DIR}"
-# Contains characters that are special to sed, awk, ConfigParser and the shell.
-# shellcheck disable=SC2016
-export MALIR_ADMIN_PASSWORD='p%a&|\"x y%%$1'
 
 function cleanup() {
     if [[ -f ${WORK_DIR}/Malcolm/nfa/config.ini ]]; then
@@ -32,7 +29,23 @@ git -c advice.detachedHead=false clone --quiet --depth 1 --branch "${MALCOLM_VER
 info-message "Configure Malcolm."
 malcolm-configure-settings
 cd "${MALCOLM_DIR}"
+
+function arkime-secret() {
+    sed -n 's/^ARKIME_PASSWORD_SECRET=//p' config/arkime-secret.env | tr -d "'\""
+}
+
+info-message "Check the default password and the generated Arkime secret."
+unset MALIR_ADMIN_PASSWORD MALIR_ARKIME_PASSWORD_SECRET
 malcolm-auth-configure
+admin-password-valid password || error-exit-message "The default password doesn't work."
+secret=$(arkime-secret)
+[[ ${#secret} -eq 40 ]] || error-exit-message "No Arkime secret was generated."
+
+# Contains characters that are special to sed, awk, ConfigParser and the shell.
+# shellcheck disable=SC2016
+export MALIR_ADMIN_PASSWORD='p%a&|\"x y%%$1'
+malcolm-auth-configure
+[[ $(arkime-secret) == "${secret}" ]] || error-exit-message "The Arkime secret was changed."
 configure-ready || error-exit-message "Malcolm configuration validation failed."
 
 # Each function validates its own result and exits on failure. Run everything

@@ -303,10 +303,26 @@ function install-alkeme() {
     touch "${CONFIG_DIR}/alkeme_done"
 }
 
+# Print a random string of letters and digits, without those that look alike.
+function random-string() {
+    local length="$1"
+    local value=""
+    while [[ ${#value} -lt ${length} ]]; do
+        value+=$(openssl rand -base64 48 | tr -dc 'a-km-zA-HJ-NP-Z2-9')
+    done
+    printf '%s' "${value:0:length}"
+}
+
 function malcolm-auth-configure() (
-    local admin_password="${MALIR_ADMIN_PASSWORD:-password}"
-    local arkime_secret="${MALIR_ARKIME_PASSWORD_SECRET:-ArkimePassword123}"
-    local auth_file
+    local admin_password arkime_secret auth_file
+
+    admin_password="${MALIR_ADMIN_PASSWORD:-password}"
+
+    # Arkime's stored users depend on the secret, so an existing one is kept.
+    arkime_secret="${MALIR_ARKIME_PASSWORD_SECRET:-}"
+    if [[ -z ${arkime_secret} ]] && ! grep -Eqs '^ARKIME_PASSWORD_SECRET=.*[^"'"'"'[:space:]]' config/arkime-secret.env; then
+        arkime_secret=$(random-string 40)
+    fi
 
     auth_file=$(mktemp --suffix=.json)
     trap 'rm -f -- "${auth_file}"' EXIT
@@ -316,12 +332,20 @@ function malcolm-auth-configure() (
             configuration: {
                 authMode: "basic",
                 authAdminUsername: "admin",
-                authAdminPassword: $ENV.MALIR_ADMIN_PASSWORD,
-                authArkimePasswordSecret: $ENV.MALIR_ARKIME_PASSWORD_SECRET
+                authAdminPassword: $ENV.MALIR_ADMIN_PASSWORD
             }
-        }' >"${auth_file}"
+        }
+        | if $ENV.MALIR_ARKIME_PASSWORD_SECRET != "" then
+            .configuration.authArkimePasswordSecret = $ENV.MALIR_ARKIME_PASSWORD_SECRET
+        else . end' >"${auth_file}"
     ./scripts/configure --auth --non-interactive --import-malcolm-config-file "${auth_file}"
 )
+
+function show-default-password() {
+    if admin-password-valid password; then
+        info-message "Log in to Malcolm as admin with the password 'password'. Change it for production use, see README.md."
+    fi
+}
 
 # Keep the existing accounts and passwords, but create any that are missing.
 function malcolm-auth-keep() {
@@ -372,6 +396,7 @@ function malcolm-configure() {
     configure-ready || error-exit-message "Malcolm configuration validation failed."
     info-message "Configuration of Malcolm done."
     touch "${CONFIG_DIR}/configure_done"
+    show-default-password
     info-message "Reboot to update settings. Then run the script install.sh again."
     exit
 }
@@ -803,4 +828,5 @@ else
     info-message "Run ${MALIR_DIR}/clean.sh to free disk space used by the build."
 fi
 
+show-default-password
 info-message "Start Malcolm by changing to the ~/Malcolm directory and run ./scripts/start."

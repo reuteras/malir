@@ -45,8 +45,10 @@ Options:
 The time is when the packets were captured, not when they were uploaded. Use
 UTC, like 2022-03-21T14:00:00Z.
 
-The password is read from MALIR_ADMIN_PASSWORD, or asked for. MALIR_ADMIN_USER
-changes the user from admin and MALCOLM_URL the address from https://localhost.
+The password is read from MALIR_ADMIN_PASSWORD. If it isn't set, malir's default
+password is tried on localhost, and otherwise the password is asked for.
+MALIR_ADMIN_USER changes the user from admin and MALCOLM_URL the address from
+https://localhost.
 
 Exit status: 0 success, 1 error, 2 wrong usage, 3 incomplete results.
 USAGE
@@ -83,6 +85,11 @@ function query-field() {
 function curl-quote() {
     local value="${1//\\/\\\\}"
     printf '"%s"' "${value//\"/\\\"}"
+}
+
+function default-password-valid() {
+    curl --silent --insecure --fail --max-time 10 --output /dev/null \
+        --user "${ADMIN_USER}:password" "${URL%/}/mapi/ping"
 }
 
 # Send a query and print the response. A POST request is used since the API
@@ -199,13 +206,19 @@ if [[ -n ${TAG} ]]; then
 elif [[ ${QUERY} != "tags" ]] && ! ${ALL_UPLOADS}; then
     usage-error "Select an upload with -t TAG, or all uploads with -a. '$0 tags' shows the tags."
 fi
-[[ ! ${URL} =~ ^https://(localhost|127\.0\.0\.1)([:/]|$) ]] || INSECURE=true
+LOCAL=false
+if [[ ${URL} =~ ^https://(localhost|127\.0\.0\.1)([:/]|$) ]]; then
+    LOCAL=true
+    INSECURE=true
+fi
 for command in curl jq; do
     command -v "${command}" >/dev/null || error-exit "${command} is not installed."
 done
 
 if [[ -n ${MALIR_ADMIN_PASSWORD:-} ]]; then
     PASSWORD="${MALIR_ADMIN_PASSWORD}"
+elif ${LOCAL} && default-password-valid; then
+    PASSWORD="password"
 elif [[ -t 0 ]]; then
     read -rsp "Password for ${ADMIN_USER} on ${URL}: " PASSWORD
     echo >&2
