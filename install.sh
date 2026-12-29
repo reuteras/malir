@@ -149,9 +149,36 @@ function nginx-ready() {
         grep -Fq 'proxy_pass http://nfa/$1;' "${MALCOLM_DIR}/nginx/nginx.conf"
 }
 
+# The NFA commit to use is pinned by the resources/nfa submodule, which Dependabot
+# updates. Only the recorded commit is read, the submodule is never checked out.
+function nfa-pinned-commit() {
+    git -C "${MALIR_DIR}" rev-parse --verify --quiet HEAD:resources/nfa
+}
+
+# Check a password against Malcolm's admin account. Passed on stdin so it does
+# not appear in the process list.
+function admin-password-valid() {
+    printf '%s\n' "$1" | htpasswd -vi "${MALCOLM_DIR}/nginx/htpasswd" admin >/dev/null 2>&1
+}
+
+# NFA logs in to Arkime as admin, so its password must match Malcolm's. All other
+# settings must match the template. Python's ConfigParser reads %% as %.
+function nfa-config-ready() {
+    local file="${MALCOLM_DIR}/nfa/config.ini"
+    local password
+    [[ -f ${file} ]] || return 1
+    cmp -s <(grep -v '^password = ' "${MALIR_DIR}/resources/nfa-config.ini") \
+        <(grep -v '^password = ' "${file}") || return 1
+    password=$(sed -n 's/^password = //p' "${file}")
+    admin-password-valid "${password//%%/%}"
+}
+
 function nfa-ready() {
-    [[ -f ${MALCOLM_DIR}/nfa/config.ini ]] &&
-        cmp -s "${MALIR_DIR}/resources/nfa-config.ini" "${MALCOLM_DIR}/nfa/config.ini" &&
+    local commit
+    commit=$(nfa-pinned-commit) || return 1
+    [[ $(git -C "${MALCOLM_DIR}/nfa" rev-parse HEAD 2>/dev/null) == "${commit}" ]] &&
+        [[ $(cat "${CONFIG_DIR}/nfa_done" 2>/dev/null) == "${commit}" ]] &&
+        nfa-config-ready &&
         (cd "${MALCOLM_DIR}" && docker compose -f docker-compose.yml config --quiet &&
             grep -Fqx nfa < <(docker compose -f docker-compose.yml config --services)) &&
         (cd "${MALCOLM_DIR}" && docker compose -f docker-compose-dev.yml config --quiet &&
@@ -161,7 +188,11 @@ function nfa-ready() {
 function add-nfa-compose-service() {
     local compose_file="$1"
     local service_file="$2"
+    local healthcheck
     if grep -Fqx nfa < <(docker compose -f "${compose_file}" config --services 2>/dev/null); then
+        # Older malir versions used curl, which the NFA image no longer contains.
+        healthcheck=$(grep -F 'test: ' "${service_file}")
+        sed -i "s|^ *test: \[\"CMD\", \"curl\", .*\"http://localhost:5001\"\]\$|${healthcheck}|" "${compose_file}"
         return
     fi
     require-single-match '^services:$' "${compose_file}"
@@ -538,7 +569,8 @@ function malcolm-zeek-intel() {
     fi
     CDIR="$(pwd)"
     cd "${MALCOLM_DIR}/zeek/intel" || exit
-    git clone https://github.com/CriticalPathSecurity/Zeek-Intelligence-Feeds.git >/dev/null 2>&1
+    [[ -d Zeek-Intelligence-Feeds ]] ||
+        git clone --quiet https://github.com/CriticalPathSecurity/Zeek-Intelligence-Feeds.git
     cd "${MALCOLM_DIR}" || exit
     replace-all '/usr/local/zeek/share/zeek/site/Zeek-Intelligence-Feeds' '/opt/zeek/share/zeek/site/intel/Zeek-Intelligence-Feeds' '/opt/zeek/share/zeek/site/intel/Zeek-Intelligence-Feeds' zeek/intel/Zeek-Intelligence-Feeds/main.zeek
     cd "${CDIR}" || exit
@@ -614,15 +646,47 @@ EOF
     touch "${CONFIG_DIR}/zeek_packages_done"
 }
 
+# Write NFA's configuration with Malcolm's admin password. The password may have
+# been set in an earlier run, before the reboot, so ask if the known one is wrong.
+function write-nfa-config() {
+    local password="${MALIR_ADMIN_PASSWORD:-password}"
+    while ! admin-password-valid "${password}"; do
+        [[ -t 0 ]] ||
+            error-exit-message "NFA needs Malcolm's admin password. Set MALIR_ADMIN_PASSWORD and rerun install.sh."
+        error-message "MALIR_ADMIN_PASSWORD is not set to Malcolm's current admin password."
+        read-masked "Malcolm admin password (shown as *): " password
+    done
+    NFA_PASSWORD="${password//%/%%}" awk '
+        /^password = / { print "password = " ENVIRON["NFA_PASSWORD"]; next }
+        { print }
+    ' "${MALIR_DIR}/resources/nfa-config.ini" >nfa/config.ini
+    nfa-config-ready || error-exit-message "Failed to write the NFA configuration."
+}
+
 function add-nfa() {
+    local commit url built_commit
     info-message "Add nfa"
     cd "${MALCOLM_DIR}" || exit
-    [[ -d nfa ]] || git clone https://github.com/reuteras/nfa.git >/dev/null
-    cp "${MALIR_DIR}/resources/nfa-config.ini" nfa/config.ini
+    commit=$(nfa-pinned-commit) ||
+        error-exit-message "No pinned NFA commit found. ${MALIR_DIR} must be a Git clone of malir."
+    url=$(git config --file "${MALIR_DIR}/.gitmodules" submodule.resources/nfa.url)
+    built_commit=$(cat "${CONFIG_DIR}/nfa_done" 2>/dev/null || true)
+    rm -f -- "${CONFIG_DIR}/nfa_done"
+
+    [[ -d nfa ]] || git clone --quiet "${url}" nfa
+    git -C nfa cat-file -e "${commit}^{commit}" 2>/dev/null || git -C nfa fetch --quiet "${url}" "${commit}"
+    git -C nfa -c advice.detachedHead=false checkout --quiet "${commit}"
+    write-nfa-config
     add-nfa-compose-service docker-compose.yml "${MALIR_DIR}/resources/nfa-docker-compose.yml"
     add-nfa-compose-service docker-compose-dev.yml "${MALIR_DIR}/resources/nfa-docker-compose-dev.yml"
+
+    # An image from an earlier commit satisfies build-ready, so rebuild it here.
+    if [[ ${built_commit} != "${commit}" ]] && docker image inspect reuteras/nfa:latest >/dev/null 2>&1; then
+        info-message "Rebuild the NFA image. Restart Malcolm afterwards if it is running."
+        docker compose -f docker-compose-dev.yml build nfa
+    fi
+    echo "${commit}" >"${CONFIG_DIR}/nfa_done"
     nfa-ready || error-exit-message "NFA configuration or a Docker Compose file is invalid."
-    touch "${CONFIG_DIR}/nfa_done"
 }
 
 # End of functions
@@ -648,7 +712,7 @@ if ! test -d "${MALCOLM_DIR}"; then
     cd "${MALCOLM_DIR}" || exit
     git fetch --all --tags
     info-message "Using version $MALCOLM_VERSION of Malcolm."
-    git checkout tags/"$MALCOLM_VERSION" 2>&1 | grep Note
+    git -c advice.detachedHead=false checkout --quiet tags/"$MALCOLM_VERSION"
 else
     [[ -d ${MALCOLM_DIR}/.git ]] || error-exit-message "${MALCOLM_DIR} exists but is not a Git checkout."
     cd "${MALCOLM_DIR}" || exit
