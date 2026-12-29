@@ -57,12 +57,19 @@ intelligence loader.
 
 ## Usage
 
-The script sets the username to `admin` and the default password to `password`.
-Set `MALIR_ADMIN_PASSWORD` in the environment to use a different password. Set
-`MALIR_ARKIME_PASSWORD_SECRET` to override the default Arkime secret.
+The username is `admin`. The installer generates a random password, shows it and
+saves it in `~/.config/malir/admin-password`, readable only by you. Set
+`MALIR_ADMIN_PASSWORD` in the environment to choose the password yourself, at
+least 8 characters. The Arkime secret is also random. Set
+`MALIR_ARKIME_PASSWORD_SECRET` to choose it.
 
-[NFA][nfa] logs in with the same admin password. Set `MALIR_ADMIN_PASSWORD` when
-rerunning **install.sh** after the reboot too, otherwise the script asks for it.
+Older versions of malir used the password `password`, and it is kept when you
+update malir or upgrade Malcolm. To change it, run `./scripts/auth_setup` in
+`~/Malcolm`, run **install.sh** in `~/malir` to update NFA and restart Malcolm.
+
+[NFA][nfa] logs in with the same admin password. If you chose the password, set
+`MALIR_ADMIN_PASSWORD` when rerunning **install.sh** after the reboot too,
+otherwise the script asks for it.
 If you change the password in Malcolm later, rerun **install.sh** to update NFA.
 
 ### Upgrade Malcolm
@@ -135,8 +142,8 @@ the file name, but splits it at `,`, `-` and `_`. The file
 other uploads can share.
 
 The time is when the packets were captured, not when they were uploaded. Use `-j`
-for JSON output and `-h` to see all options. The script asks for the password
-unless `MALIR_ADMIN_PASSWORD` is set.
+for JSON output and `-h` to see all options. The script uses the generated
+password or `MALIR_ADMIN_PASSWORD`, and asks for the password otherwise.
 
 ### Alkeme
 
@@ -144,7 +151,7 @@ The installer adds [Alkeme][alkeme], Arkime's terminal interface. After Malcolm
 has started, connect through Malcolm's local nginx proxy with the configured
 credentials:
 
-    alkeme https://localhost/arkime --auth basic --user admin:password
+    alkeme https://localhost/arkime --auth basic --user admin:PASSWORD
 
 ## Solutions
 

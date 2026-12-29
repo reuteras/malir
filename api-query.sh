@@ -8,6 +8,7 @@ set -Eeuo pipefail
 QUERIES="useragents dns tls ja4 severity"
 
 URL="${MALCOLM_URL:-https://localhost}"
+PASSWORD_FILE="${HOME}/.config/malir/admin-password"
 ADMIN_USER="${MALIR_ADMIN_USER:-admin}"
 TAG=""
 ALL_UPLOADS=false
@@ -45,7 +46,8 @@ Options:
 The time is when the packets were captured, not when they were uploaded. Use
 UTC, like 2022-03-21T14:00:00Z.
 
-The password is read from MALIR_ADMIN_PASSWORD, or asked for. MALIR_ADMIN_USER
+The password is read from MALIR_ADMIN_PASSWORD, or for localhost from the file
+that install.sh saves a generated password in. Otherwise it is asked for. MALIR_ADMIN_USER
 changes the user from admin and MALCOLM_URL the address from https://localhost.
 
 Exit status: 0 success, 1 error, 2 wrong usage, 3 incomplete results.
@@ -109,7 +111,7 @@ function api-aggregate() {
     response="${response%$'\n'*}"
     case "${status}" in
     200) ;;
-    401) error-exit "Wrong user name or password for ${ADMIN_USER}." ;;
+    401) error-exit "Wrong user name or password for ${ADMIN_USER}. Set MALIR_ADMIN_PASSWORD if it was changed." ;;
     403) error-exit "${ADMIN_USER} is not allowed to use the API." ;;
     502 | 503 | 504) error-exit "Malcolm is not ready yet (HTTP ${status}). Try again in a few minutes." ;;
     *)
@@ -199,13 +201,19 @@ if [[ -n ${TAG} ]]; then
 elif [[ ${QUERY} != "tags" ]] && ! ${ALL_UPLOADS}; then
     usage-error "Select an upload with -t TAG, or all uploads with -a. '$0 tags' shows the tags."
 fi
-[[ ! ${URL} =~ ^https://(localhost|127\.0\.0\.1)([:/]|$) ]] || INSECURE=true
+LOCAL=false
+if [[ ${URL} =~ ^https://(localhost|127\.0\.0\.1)([:/]|$) ]]; then
+    LOCAL=true
+    INSECURE=true
+fi
 for command in curl jq; do
     command -v "${command}" >/dev/null || error-exit "${command} is not installed."
 done
 
 if [[ -n ${MALIR_ADMIN_PASSWORD:-} ]]; then
     PASSWORD="${MALIR_ADMIN_PASSWORD}"
+elif ${LOCAL} && [[ ${ADMIN_USER} == "admin" && -s ${PASSWORD_FILE} ]]; then
+    PASSWORD=$(cat "${PASSWORD_FILE}")
 elif [[ -t 0 ]]; then
     read -rsp "Password for ${ADMIN_USER} on ${URL}: " PASSWORD
     echo >&2

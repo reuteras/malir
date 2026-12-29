@@ -8,6 +8,7 @@ MALCOLM_VERSION="v26.12.1"
 ALKEME_VERSION="v0.5.0"
 ALKEME_SHA256="24fa01a8a2628a9a2ca52ac6bf354add65ed890c40d0c0e9f3581ffbea7dc7e6"
 MALCOLM_DIR="${HOME}/Malcolm"
+ADMIN_PASSWORD_FILE="${CONFIG_DIR}/admin-password"
 MALIR_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 export PATH
 export DEBIAN_FRONTEND=noninteractive
@@ -303,10 +304,51 @@ function install-alkeme() {
     touch "${CONFIG_DIR}/alkeme_done"
 }
 
+# Print a random string of letters and digits, without those that look alike.
+function random-string() {
+    local length="$1"
+    local value=""
+    while [[ ${#value} -lt ${length} ]]; do
+        value+=$(openssl rand -base64 48 | tr -dc 'a-km-zA-HJ-NP-Z2-9')
+    done
+    printf '%s' "${value:0:length}"
+}
+
+# Save a random admin password. It is needed again after the reboot. An existing
+# file is from an installation that was interrupted.
+function generate-admin-password() {
+    [[ ! -s ${ADMIN_PASSWORD_FILE} ]] || return 0
+    (umask 077 && random-string 20 >"${ADMIN_PASSWORD_FILE}")
+}
+
+# The admin password that malir knows about. "password" was the default before
+# random passwords.
+function known-admin-password() {
+    if [[ -n ${MALIR_ADMIN_PASSWORD:-} ]]; then
+        printf '%s' "${MALIR_ADMIN_PASSWORD}"
+    elif [[ -s ${ADMIN_PASSWORD_FILE} ]]; then
+        cat "${ADMIN_PASSWORD_FILE}"
+    else
+        printf 'password'
+    fi
+}
+
 function malcolm-auth-configure() (
-    local admin_password="${MALIR_ADMIN_PASSWORD:-password}"
-    local arkime_secret="${MALIR_ARKIME_PASSWORD_SECRET:-ArkimePassword123}"
-    local auth_file
+    local admin_password arkime_secret auth_file
+
+    if [[ -n ${MALIR_ADMIN_PASSWORD:-} ]]; then
+        # A generated password from an earlier attempt is no longer valid.
+        rm -f -- "${ADMIN_PASSWORD_FILE}"
+    else
+        generate-admin-password
+    fi
+    admin_password=$(known-admin-password)
+
+    # Arkime's stored users depend on the secret, so an existing one is kept.
+    arkime_secret="${MALIR_ARKIME_PASSWORD_SECRET:-}"
+    if [[ -z ${arkime_secret} ]] && ! grep -Eqs '^ARKIME_PASSWORD_SECRET=.*[^"'"'"'[:space:]]' config/arkime-secret.env; then
+        arkime_secret=$(random-string 40)
+    fi
 
     auth_file=$(mktemp --suffix=.json)
     trap 'rm -f -- "${auth_file}"' EXIT
@@ -316,12 +358,23 @@ function malcolm-auth-configure() (
             configuration: {
                 authMode: "basic",
                 authAdminUsername: "admin",
-                authAdminPassword: $ENV.MALIR_ADMIN_PASSWORD,
-                authArkimePasswordSecret: $ENV.MALIR_ARKIME_PASSWORD_SECRET
+                authAdminPassword: $ENV.MALIR_ADMIN_PASSWORD
             }
-        }' >"${auth_file}"
+        }
+        | if $ENV.MALIR_ARKIME_PASSWORD_SECRET != "" then
+            .configuration.authArkimePasswordSecret = $ENV.MALIR_ARKIME_PASSWORD_SECRET
+        else . end' >"${auth_file}"
     ./scripts/configure --auth --non-interactive --import-malcolm-config-file "${auth_file}"
 )
+
+function show-admin-password() {
+    if [[ -s ${ADMIN_PASSWORD_FILE} ]] && admin-password-valid "$(cat "${ADMIN_PASSWORD_FILE}")"; then
+        info-message "Log in to Malcolm as admin with the password $(cat "${ADMIN_PASSWORD_FILE}")"
+        info-message "It is saved in ${ADMIN_PASSWORD_FILE}."
+    elif admin-password-valid password; then
+        error-message "The admin password is 'password'. Change it if others can reach this computer, see README.md."
+    fi
+}
 
 # Keep the existing accounts and passwords, but create any that are missing.
 function malcolm-auth-keep() {
@@ -372,6 +425,7 @@ function malcolm-configure() {
     configure-ready || error-exit-message "Malcolm configuration validation failed."
     info-message "Configuration of Malcolm done."
     touch "${CONFIG_DIR}/configure_done"
+    show-admin-password
     info-message "Reboot to update settings. Then run the script install.sh again."
     exit
 }
@@ -700,13 +754,18 @@ EOF
 # Write NFA's configuration with Malcolm's admin password. The password may have
 # been set in an earlier run, before the reboot, so ask if the known one is wrong.
 function write-nfa-config() {
-    local password="${MALIR_ADMIN_PASSWORD:-password}"
+    local password
+    password=$(known-admin-password)
     while ! admin-password-valid "${password}"; do
         [[ -t 0 ]] ||
             error-exit-message "NFA needs Malcolm's admin password. Set MALIR_ADMIN_PASSWORD and rerun install.sh."
-        error-message "MALIR_ADMIN_PASSWORD is not set to Malcolm's current admin password."
+        error-message "Malcolm's admin password is not the one that malir knows about."
         read-masked "Malcolm admin password (shown as *): " password
     done
+    if [[ -s ${ADMIN_PASSWORD_FILE} ]] && ! admin-password-valid "$(cat "${ADMIN_PASSWORD_FILE}")"; then
+        info-message "Remove ${ADMIN_PASSWORD_FILE}, since the password was changed."
+        rm -f -- "${ADMIN_PASSWORD_FILE}"
+    fi
     NFA_PASSWORD="${password//%/%%}" awk '
         /^password = / { print "password = " ENVIRON["NFA_PASSWORD"]; next }
         { print }
@@ -803,4 +862,5 @@ else
     info-message "Run ${MALIR_DIR}/clean.sh to free disk space used by the build."
 fi
 
+show-admin-password
 info-message "Start Malcolm by changing to the ~/Malcolm directory and run ./scripts/start."
