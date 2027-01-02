@@ -94,6 +94,12 @@ you since it contains passwords. Changes that you made yourself in files that ar
 part of Malcolm's Git repository are not applied to the new version. They are
 saved in `local-changes.patch` in the same place.
 
+### Releases
+
+When a new Malcolm version is merged, a workflow publishes a [release][rel] of
+malir with the same version number. Other changes, such as a new version of
+Alkeme or NFA, don't make a release of their own.
+
 ### Update NFA
 
 The NFA commit is pinned by the `resources/nfa` Git submodule. Dependabot checks
@@ -254,3 +260,4 @@ creation and evidence handling are out of scope.
   [mal]: https://github.com/idaholab/Malcolm
   [maw]: https://www.malware-traffic-analysis.net/
   [nfa]: https://github.com/reuteras/nfa
+  [rel]: https://github.com/reuteras/malir/releases

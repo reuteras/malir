@@ -1,0 +1,50 @@
+---
+# Publishes a release of malir when the Malcolm version in install.sh changes on
+# main. The release gets the same version as Malcolm. Other changes to
+# install.sh don't make a release, since the version already has one.
+name: Release
+
+"on":
+  push:
+    branches: [main]
+    paths: [install.sh]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Release
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: write # create the tag and the release
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Publish a release for a new Malcolm version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^MALCOLM_VERSION="\(.*\)"$/\1/p' install.sh)
+          if [[ ! $version =~ ^v[0-9]+(\.[0-9]+)+$ ]]; then
+            echo "Unexpected Malcolm version '$version' in install.sh."
+            exit 1
+          fi
+          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+            --jq '.[].tag_name')
+          if grep -Fxq -- "$version" <<<"$releases"; then
+            echo "There is already a release for $version."
+            exit 0
+          fi
+          url="https://github.com/idaholab/Malcolm/releases/tag/$version"
+          gh release create "$version" --target "$GITHUB_SHA" \
+            --title "$version" --generate-notes \
+            --notes "This release uses Malcolm version [$version]($url)."
